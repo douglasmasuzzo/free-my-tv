@@ -3743,8 +3743,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     /**
-     * The Theme button: automatic → light → dark → the schedule → automatic, with a toast naming the new one (and the
-     * schedule's times). The screen follows on the next frame (HomeView.tickNight), the pill right away.
+     * The Theme button: automatic → light → sunset → dark → the schedule → automatic, with a toast naming the new one.
+     * The screen follows on the next frame (HomeView.tickNight), the pill right away.
      */
     private void cycleTheme() {
         int at = java.util.Arrays.asList(Theme.MODES).indexOf(Prefs.theme());
@@ -5397,6 +5397,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (night > 0.001f && !continueMode()) {
                 fill.setShader(nightGradient);
                 fill.setAlpha(Math.round(255 * night));
+                c.drawRect(screen, fill);
+                fill.setAlpha(255);
+            }
+            if (sunset > 0.001f && !continueMode()) {
+                if (sunsetGradient == null) sunsetGradient = Ui.gradient(h, 0xFFFFE0B2, 0xFFF28C6B);
+                fill.setShader(sunsetGradient);
+                fill.setAlpha(Math.round(255 * sunset));
                 c.drawRect(screen, fill);
                 fill.setAlpha(255);
             }

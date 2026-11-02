@@ -190,7 +190,7 @@ public class SettingsActivity extends Activity {
         private int pickFor, pickCurrent, pickScroll;   // pickFor: the remote button (index + 1)
         private float touchX, touchY;
         private static final int PICK_CITY = 0, PICK_LANGUAGE = -1, PICK_SLEEP = -2, PICK_PLACE = -3, PICK_PHOTOS = -4,
-                PICK_ALBUM = -5;
+                PICK_ALBUM = -5, PICK_THEME = -6;
         /**
          * The pickers from PICK_SLEEP down (Sleep Timer's, then My Photos' with Immich): their choices as {value, name},
          * and the value now.
@@ -227,7 +227,6 @@ public class SettingsActivity extends Activity {
         private Toast whyToast;   // why the focused option is unavailable
         private String[] whyRows;  // each row's reason, worked out once per screen (null: again on the next frame)
         private int whyScreen = -1, whyScroll = -1;
-        private boolean whyDollar;
         private String liveButtonText;   // Home Settings > Live TV button's value (liveButtonValue)
         private int liveButtonAt;
         private int sleepLeft;     // the sleep timer's minutes left, read with the state, not on every frame
@@ -278,12 +277,10 @@ public class SettingsActivity extends Activity {
                         announceForAccessibility(stalledText());
                     }
                 }
-                // What can change the reasons away from a key: a switch (or the watchdog's revert), the overlay's and the
-                // listener's checks, and on Home Settings the Dollar row coming or going with a price fetch (only there:
-                // the other screens don't load HomeData for it).
+                // What can change the reasons away from a key: a switch (or the watchdog's revert), and the overlay's and
+                // the listener's checks.
                 int whyNow = (freeActive() ? 1 : 0) | (Capabilities.refused(getContext(), Capabilities.OVERLAY) ? 2 : 0)
-                        | (Capabilities.refused(getContext(), Capabilities.LISTENER) ? 4 : 0)
-                        | (screen == HOME_SETTINGS && dollar() ? 8 : 0);
+                        | (Capabilities.refused(getContext(), Capabilities.LISTENER) ? 4 : 0);
                 if (whyNow != whyState) whyRows = null;
                 whyState = whyNow;
                 // A switch just ended: TalkBack reads how it went (the newest notice).
@@ -992,6 +989,8 @@ public class SettingsActivity extends Activity {
                                 openPhotoSources();
                             } else if (screen == PICKER && pickFor == PICK_PHOTOS) {
                                 showSettingsRow(shownRow(PHOTOS_ROW));
+                            } else if (screen == PICKER && pickFor == PICK_THEME) {
+                                showSettingsRow(2);   // Theme is the third row, before the schedule's two times
                             } else if (screen == PICKER && pickFor <= PICK_SLEEP) {
                                 focus = powerFocus(pickFor == PICK_SLEEP ? P_SLEEP : P_WHERE);
                                 pickScroll = 0;   // the picker's scroll isn't this short list's
@@ -1031,34 +1030,27 @@ public class SettingsActivity extends Activity {
 
         // MARK: - Home Settings and Remote Buttons
 
-        private static final String[] UNITS = {"auto", "C", "F"}, THEMES = {"auto", "light", "dark", "schedule"},
+        private static final String[] UNITS = {"auto", "C", "F"}, THEMES = Theme.MODES,
                 CLOCKS = {"auto", "24", "12"};
         /** Home Settings: language, temperature, theme, its two times (only with the Schedule theme), background blur,
          *  clock, my photos, sounds, top of the screen, picks, Continue Watching's apps, watch from the screensaver,
          *  Android apps, folders in All Apps, status icons, Bluetooth audio, Recent Apps, at power-on, Live TV button,
          *  burn-in protection, weather, city, forecast, now playing, Home Assistant (only on builds with its address),
-         *  quotes, one row per coin, then the small clock, export and import settings, the TMDB and Watchmode keys and
-         *  updates (the last row). These are the full list's numbers: `full` and `shownRow` convert from and to the
-         *  rows on screen (the rows after the coins are counted from the end of the list on screen: smallClockRow,
-         *  exportRow, keyRow...). */
+         *  technology news, then the small clock, export and import settings, the TMDB and Watchmode keys and updates
+         *  (the last row). These are the full list's numbers: `full` and `shownRow` convert from and to the rows on
+         *  screen (the last rows are counted from the end of the list on screen: smallClockRow, exportRow, keyRow...). */
         private static final int DARK_FROM_ROW = 3, DARK_UNTIL_ROW = 4, BLUR_ROW = 5, CLOCK_ROW = 6, PHOTOS_ROW = 7,
                 SOUNDS_ROW = 8, TOP_ROW = 9, PICKS_ROW = 10, WATCH_ROW = 11, SAVER_ROW = 12, ANDROID_APPS_ROW = 13,
                 FOLDERS_ROW = 14, STATUS_ICONS_ROW = 15, BLUETOOTH_ROW = 16, RECENTS_ROW = 17, POWER_ON_ROW = 18,
                 LIVE_BUTTON_ROW = 19, BURN_IN_ROW = 20, WEATHER_ROW = 21, CITY_ROW = 22, FORECAST_ROW = 23, PLAYING_ROW = 24,
-                HOME_ROW = Config.HOME_ASSISTANT ? 25 : -1, QUOTES_ROW = Config.HOME_ASSISTANT ? 26 : 25, COIN_ROWS = QUOTES_ROW + 1;
+                HOME_ROW = Config.HOME_ASSISTANT ? 25 : -1, TECH_ROW = Config.HOME_ASSISTANT ? 26 : 25;
         /** No "home" on Xiaomi TVs: their remote sends one Home press as a burst of presses (HomeView.BURST_MS). */
         private static final String[] RECENTS = RemoteKeys.XIAOMI ? new String[] {"off", "drawer"}
                 : new String[] {"off", "drawer", "home"};
         /** Home Settings rows on screen at once (what fits above the hints at 1080p); a longer list scrolls. */
         private static final int SETTINGS_VISIBLE = 10;
 
-        /** The Dollar row is there when the Dollar card can show; HomeData reads that from its cache when it's built. */
-        private boolean dollar() {
-            HomeData.get(getContext());
-            return HomeData.dollarRow();
-        }
-
-        /** Home Settings got shorter under the focus (the Dollar row went): the scroll and the focus stay inside the list. */
+        /** Home Settings got shorter under the focus: the scroll and the focus stay inside the list. */
         private void clampHomeScroll() {
             if (screen != HOME_SETTINGS) return;
             int rows = settingLabels().length;
@@ -1127,11 +1119,7 @@ public class SettingsActivity extends Activity {
             l.add(Ui.tr("Forecast"));
             l.add(Ui.tr("Now Playing widget"));
             if (HOME_ROW >= 0) l.add("Home Assistant");
-            l.add(Ui.tr("Quotes widget"));
-            l.add("Bitcoin");
-            l.add("Ethereum");
-            l.add("Solana");
-            if (dollar()) l.add(Ui.tr("Dollar"));
+            l.add(Ui.tr("Technology news"));
             l.add(Ui.tr("Small clock"));
             l.add(Ui.tr("Export settings"));
             l.add(Ui.tr("Import settings"));
@@ -1141,7 +1129,7 @@ public class SettingsActivity extends Activity {
             return l.toArray(new String[0]);
         }
 
-        /** The Updates row: the last one, after the coins and the keys. */
+        /** The Updates row: the last one, after the keys. */
         private int updatesRow() {
             return settingLabels().length - 1;
         }
@@ -1226,8 +1214,7 @@ public class SettingsActivity extends Activity {
             String unit = Prefs.temperature();
             v[1] = unit.equals("C") ? "°C" : unit.equals("F") ? "°F" : Ui.tr("unit|Automatic");
             String theme = Prefs.theme();
-            v[2] = theme.equals("light") ? Ui.tr("Light") : theme.equals("dark") ? Ui.tr("Dark")
-                    : theme.equals("schedule") ? Ui.tr("Schedule") : Ui.tr("Automatic");
+            v[2] = HomeApps.themeName(theme);
             if (schedule()) {
                 v[DARK_FROM_ROW] = minutes(Prefs.darkFrom());
                 v[DARK_UNTIL_ROW] = minutes(Prefs.darkUntil());
@@ -1245,6 +1232,7 @@ public class SettingsActivity extends Activity {
             v[SAVER_ROW] = onOff(Prefs.saverWatch());
             String top = Prefs.topContent();
             v[TOP_ROW] = top.equals(Prefs.TOP_CONTINUE) ? Ui.tr("Continue Watching")
+                    : top.equals(Prefs.TOP_NEWS) ? Ui.tr("News")
                     : top.equals(Prefs.TOP_NONE) ? Ui.tr("Clock")
                     : Ui.tr("Picks");
             v[WATCH_ROW] = watchCount();
@@ -1263,14 +1251,8 @@ public class SettingsActivity extends Activity {
             v[FORECAST_ROW] = Prefs.forecast().equals("days") ? Ui.tr("Next days") : Ui.tr("Next hours");
             v[PLAYING_ROW] = onOff(Prefs.nowPlaying());
             if (HOME_ROW >= 0) v[HOME_ROW] = onOff(HomeAssistant.on(getContext()));
-            v[QUOTES_ROW] = onOff(Prefs.quotes());
-            // No quotes widget, nowhere to show prices: the coins read as off (and stay locked) until it is back on.
+            v[TECH_ROW] = onOff(Prefs.techNews());
             // v is the full list (shown() takes the two Schedule rows out): the rows counted from the end go through full().
-            for (int i = COIN_ROWS; i < full(smallClockRow()); i++) {
-                int k = i - COIN_ROWS;
-                v[i] = !Prefs.quotes() || !Prefs.coin(k) ? Ui.tr("Off")
-                        : HomeData.unitUsd(k) ? Ui.tr("On, in dollars") : Ui.tr("On");
-            }
             v[full(smallClockRow())] = !Prefs.cornerClock() ? Ui.tr("Off")
                     : Prefs.cornerWeather() ? Ui.tr("On, with the weather") : Ui.tr("On");
             v[full(exportRow())] = "›";
@@ -1349,17 +1331,13 @@ public class SettingsActivity extends Activity {
         private String unavailable(int i) {
             int n = rowCount();
             if (i < 0 || i >= n) return null;
-            boolean d = screen == HOME_SETTINGS && dollar();
-            if (whyRows == null || whyRows.length != n || whyScreen != screen || whyScroll != pickScroll || whyDollar != d) {
+            if (whyRows == null || whyRows.length != n || whyScreen != screen || whyScroll != pickScroll) {
                 whyRows = new String[n];
                 whyScreen = screen;
                 whyScroll = pickScroll;
-                whyDollar = d;
                 for (int r = 0; r < n; r++) {
                     String need = need(r);
-                    whyRows[r] = screen == HOME_SETTINGS && full(pickScroll + r) >= COIN_ROWS && pickScroll + r < smallClockRow() && !Prefs.quotes()
-                            ? Ui.tr("Turn on the Quotes widget to pick its coins.")
-                            : need == null ? null : Capabilities.missing(getContext(), need);
+                    whyRows[r] = need == null ? null : Capabilities.missing(getContext(), need);
                 }
             }
             return whyRows[i];
@@ -1504,6 +1482,24 @@ public class SettingsActivity extends Activity {
             choices.addAll(list);
             choiceNow = now;
             openPicker(which);
+        }
+
+        /** OK on Theme: the four fixed looks, or the fixed daily schedule. */
+        private void openTheme() {
+            List<String[]> list = new ArrayList<>();
+            list.add(new String[] {Theme.AUTO, Ui.tr("Automatic")});
+            list.add(new String[] {Theme.LIGHT, Ui.tr("Light")});
+            list.add(new String[] {Theme.SUNSET, Ui.tr("Sunset")});
+            list.add(new String[] {Theme.DARK, Ui.tr("Dark")});
+            list.add(new String[] {Theme.SCHEDULE, Ui.tr("Schedule")});
+            openChoices(PICK_THEME, list, Prefs.theme());
+        }
+
+        /** OK in the Theme picker: applied; the schedule is the fixed 05:30 / 12:00 / 18:00 / 22:00 day. */
+        private void pickTheme() {
+            Prefs.setTheme(choices.get(pickScroll + focus)[0]);
+            SleepOverlay.update(getContext());   // the pill's glass follows
+            showSettingsRow(2);
         }
 
         /** OK in a Sleep Timer picker: applied, and back to its row. */
@@ -1777,19 +1773,9 @@ public class SettingsActivity extends Activity {
                     Prefs.setHomeAssistant(!Prefs.homeAssistant());
                     if (!Prefs.homeAssistant()) HomeAssistant.forget(getContext());
                     return;
-                case QUOTES_ROW: Prefs.setQuotes(!Prefs.quotes()); break;
+                case TECH_ROW: Prefs.setTechNews(!Prefs.techNews()); break;
                 default:
-                    if (pickScroll + focus >= exportRow() || !Prefs.quotes()) return;   // Backup, the keys and Updates act on OK only
-                    int coin = row - COIN_ROWS;
-                    // A coin row has three values: Off, on in the TV's currency, on in dollars (#486). Dollars are not
-                    // offered where the card is in dollars already, and never on the dollar row.
-                    int states = coin < 3 && HomeData.dollarsApart(getContext()) ? 3 : 2;
-                    int state = !Prefs.coin(coin) ? 0 : HomeData.unitUsd(coin) ? 2 : 1;
-                    int next = (state + dir + states) % states;
-                    String unit = next == 2 ? "USD" : "";
-                    if (Prefs.coin(coin) != next > 0) Prefs.setCoin(coin, next > 0);
-                    if (coin < 3 && !unit.equals(Prefs.coinUnit(coin))) Prefs.setCoinUnit(coin, unit);
-                    break;
+                    return;   // Backup, the keys and Updates act on OK only (every row with a left/right value has its case)
             }
             HomeData.get(getContext()).settingsChanged();
         }
@@ -2643,6 +2629,7 @@ public class SettingsActivity extends Activity {
                     : pickFor == PICK_LANGUAGE ? Ui.tr("Language")
                     : pickFor == PICK_SLEEP ? Ui.tr("Sleep Timer") : pickFor == PICK_PLACE ? Ui.tr("Position")
                     : pickFor == PICK_PHOTOS ? Ui.tr("My Photos") : pickFor == PICK_ALBUM ? Ui.tr("Immich albums")
+                    : pickFor == PICK_THEME ? Ui.tr("Theme")
                     : keyLabels()[pickFor - 1];
             c.drawText(title, LIST_X * k + 30 * k, (LIST_TOP - 24) * k, heading);
             int rows = rowCount();
@@ -2906,6 +2893,8 @@ public class SettingsActivity extends Activity {
                 showSettingsRow(shownRow(CITY_ROW));
             } else if (screen == PICKER && (pickFor == PICK_PHOTOS || pickFor == PICK_ALBUM)) {
                 pickPhotoSource();
+            } else if (screen == PICKER && pickFor == PICK_THEME) {
+                pickTheme();
             } else if (screen == PICKER && pickFor <= PICK_SLEEP) {
                 pickPower();
             } else if (screen == PICKER && pickFor == PICK_LANGUAGE) {
@@ -2936,6 +2925,8 @@ public class SettingsActivity extends Activity {
                 openPicker(focus + 1);
             } else if (screen == HOME_SETTINGS && pickScroll + focus == 0) {
                 openPicker(PICK_LANGUAGE);
+            } else if (screen == HOME_SETTINGS && full(pickScroll + focus) == 2) {
+                openTheme();   // the four-part day: automatic, light, sunset, dark or the fixed schedule
             } else if (screen == HOME_SETTINGS && full(pickScroll + focus) == CITY_ROW) {
                 askCity();
                 return;

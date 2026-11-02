@@ -110,7 +110,7 @@ final class HomeData {
 
     /** BTC, ETH and SOL; in Brazilian reais or converted from USDT, also the dollar (USDT in local currency). */
     static int coinCount() {
-        return Prefs.quotes() ? active().length : 0;
+        return Prefs.crypto() ? active().length : 0;
     }
 
     /** The dollar card shows the USDT rate when there is one to show (reais, or a currency converted from USDT). */
@@ -276,7 +276,7 @@ final class HomeData {
         inFx = !inDollars && CURRENCY.equals(cache.getString("fxFor", ""));
         heldUnits = wanted();   // the cache below is for these units, or isn't read
         try {
-            if (Prefs.quotes() && currencyKey().equals(cache.getString("pricesFor", ""))) {
+            if (Prefs.crypto() && currencyKey().equals(cache.getString("pricesFor", ""))) {
                 String p = cache.getString("prices", null);
                 if (p != null) parsePrices(p);
                 pricesAt = cache.getLong("pricesAt", 0);
@@ -535,25 +535,48 @@ final class HomeData {
     }
 
     /**
-     * Night at your location: from sunset to sunrise (like Apple's "Automatic" appearance: the light design darkens).
-     * Uses the last weather fetched (it moves ~1 min a day); without data, 6:00 and 18:00.
+     * The appearance now: light, sunset, dark or late night. Automatic follows the sun; the fixed schedule follows
+     * 05:30, 12:00, 18:00 and 22:00 (Settings > Theme). Uses the last weather fetched (it moves ~1 min a day); without
+     * data, 6:00 and 18:00.
      */
+    String period(long now) {
+        return period(Prefs.theme(), now, weather.sunrise, weather.sunset);
+    }
+
     boolean isNight(long now) {
-        return isNight(Prefs.theme(), now, weather.sunrise, weather.sunset, Prefs.darkFrom(), Prefs.darkUntil());
+        return Theme.isNight(Prefs.theme(), minuteOf(now), minuteOf(weather.sunrise, 6 * 60), minuteOf(weather.sunset, 18 * 60), 0, 0);
+    }
+
+    /** The late-night badge's period (22:00–05:29 on the fixed schedule). */
+    boolean isLate(long now) {
+        return Theme.isLate(Prefs.theme(), minuteOf(now), minuteOf(weather.sunrise, 6 * 60), minuteOf(weather.sunset, 18 * 60));
     }
 
     /** The same from what it depends on (SleepOverlay gets these in its Intent). */
+    static String period(String theme, long now, long sunrise, long sunset) {
+        return Theme.period(theme, minuteOf(now), minuteOf(sunrise, 6 * 60), minuteOf(sunset, 18 * 60));
+    }
+
+    static boolean isNight(String theme, long now, long sunrise, long sunset) {
+        return Theme.isNight(theme, minuteOf(now), minuteOf(sunrise, 6 * 60), minuteOf(sunset, 18 * 60), 0, 0);
+    }
+
+    /** SleepOverlay's Intent still carries the schedule's times; the fixed schedule ignores them. */
     static boolean isNight(String theme, long now, long sunrise, long sunset, int darkFrom, int darkUntil) {
-        if (theme.equals("dark")) return true;
-        if (theme.equals("light")) return false;
-        if (theme.equals("schedule")) {
-            int m = (int) (Shaders.timeOfDay(now, 0) / 60_000L);
-            return darkFrom <= darkUntil ? m >= darkFrom && m < darkUntil : m >= darkFrom || m < darkUntil;
-        }
-        long t = Shaders.timeOfDay(now, 0);
-        long rise = Shaders.timeOfDay(sunrise, 6 * 60 * 60_000L);
-        long set = Shaders.timeOfDay(sunset, 18 * 60 * 60_000L);
-        return t < rise || t >= set;
+        return Theme.isNight(theme, minuteOf(now), minuteOf(sunrise, 6 * 60), minuteOf(sunset, 18 * 60), darkFrom, darkUntil);
+    }
+
+    static boolean isLate(String theme, long now, long sunrise, long sunset) {
+        return Theme.isLate(theme, minuteOf(now), minuteOf(sunrise, 6 * 60), minuteOf(sunset, 18 * 60));
+    }
+
+    /** Minutes from midnight for an epoch time, using the same clock as the sky. */
+    private static int minuteOf(long now) {
+        return (int) (Shaders.timeOfDay(now, 0) / 60_000L);
+    }
+
+    private static int minuteOf(long now, int fallback) {
+        return (int) (Shaders.timeOfDay(now, fallback * 60_000L) / 60_000L);
     }
 
     // MARK: - Formatting

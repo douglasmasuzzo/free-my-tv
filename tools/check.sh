@@ -27,6 +27,9 @@ if [ "$what" = all ] || [ "$what" = android ]; then
   bash tools/test-backup.sh
   bash tools/test-boot-home.sh
   bash tools/test-cvte.sh
+  bash tools/test-console.sh
+  bash tools/test-news.sh
+  bash tools/test-theme.sh
 fi
 
 if [ "$what" = all ] || [ "$what" = web ]; then

@@ -41,6 +41,7 @@ final class WatchNext {
         String app;                     // the app's name, for the card's details line
         long duration, position, engaged;
         String intent;
+        boolean news;                   // a headline from News, not an app's title (no picture, no progress)
         final Uri pictureUri;
         final String pictureKey, bannerKey;
         /** Read from Plex itself (Plex.java), not from what Plex shares on the TV: its own limit per app. */

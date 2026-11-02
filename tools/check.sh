@@ -21,6 +21,7 @@ if [ "$what" = all ] || [ "$what" = android ]; then
   bash tools/test-order.sh
   bash tools/test-console.sh
   bash tools/test-theme.sh
+  bash tools/test-news.sh
 fi
 
 if [ "$what" = all ] || [ "$what" = web ]; then

@@ -127,6 +127,35 @@ public final class NewsTest {
         check(News.step(News.PAGE_QUOTES, 1).equals(News.PAGE_TECH), "right from the quotes wraps to technology");
         check(News.step(News.PAGE_TECH, 0).equals(News.PAGE_TECH), "no direction: no change");
 
+        // The drawer's card strip (R3): the weather, then the panel card's pages that have something to show.
+        int[] full = News.strip(true, true, true);
+        check(full.length == 3 && full[0] == News.STOP_WEATHER && full[1] == News.STOP_TECH
+                && full[2] == News.STOP_QUOTES, "weather, technology, quotes");
+        int[] half = News.strip(false, true, true);
+        check(half.length == 2 && half[0] == News.STOP_TECH && half[1] == News.STOP_QUOTES,
+                "no weather: the card's two pages");
+        check(News.strip(true, false, false).length == 1 && News.strip(true, false, false)[0] == News.STOP_WEATHER,
+                "only the weather has something to show");
+        check(News.strip(false, false, false).length == 0, "nothing to show: no stops");
+        check(News.strip(false, false, true)[0] == News.STOP_QUOTES, "only the quotes");
+        check(News.step(full, News.STOP_WEATHER, 1) == News.STOP_TECH, "right from the weather");
+        check(News.step(full, News.STOP_TECH, -1) == News.STOP_WEATHER, "left from technology");
+        check(News.step(full, News.STOP_QUOTES, 1) == News.STOP_WEATHER, "right from the quotes wraps");
+        check(News.step(full, News.STOP_WEATHER, -1) == News.STOP_QUOTES, "left from the weather wraps");
+        check(News.step(half, News.STOP_TECH, -1) == News.STOP_QUOTES,
+                "a stop the strip doesn't have wraps within the ones it does");
+        check(News.step(half, News.STOP_WEATHER, 1) == News.STOP_TECH, "a stop that's gone starts at the first");
+        check(News.step(News.strip(false, false, false), News.STOP_TECH, 1) == News.STOP_TECH,
+                "no stops: no move");
+        check(News.ok(full, News.STOP_TECH) == News.STOP_QUOTES, "OK on technology shows the quotes");
+        check(News.ok(full, News.STOP_QUOTES) == News.STOP_TECH, "OK on the quotes shows technology");
+        check(News.ok(full, News.STOP_WEATHER) == News.STOP_WEATHER, "OK on the weather does nothing");
+        check(News.ok(News.strip(false, true, false), News.STOP_TECH) == News.STOP_TECH,
+                "OK doesn't go to a page with nothing to show");
+        check(News.page(News.STOP_TECH).equals(News.PAGE_TECH) && News.page(News.STOP_QUOTES).equals(News.PAGE_QUOTES),
+                "each stop shows its page");
+        check(News.page(News.STOP_WEATHER) == null, "the weather stop shows no page");
+
         System.out.println("News: " + assertions + " assertions passed");
     }
 }

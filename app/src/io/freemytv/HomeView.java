@@ -198,11 +198,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     // At the top: tabs (0 to 2) and icon-only buttons (3 to 5); the three cards
     private int tab, topIndex, cardIndex;
-    private int widgetIndex;    // with TalkBack on, the drawer's weather (0) or quotes (1) card can take the focus
+    private int widgetIndex;    // the drawer's focused card stop: the weather (0), the panel card's technology page (1) or quotes (2)
     private List<Recs.Pick> cards = new ArrayList<>();
-    // The three tabs, the round buttons at the top right (up to HomeApps.MAX_TOP), then the bottom row's page slot.
-    private final Spring[] topFocus = new Spring[4 + HomeApps.MAX_TOP];
-    private final RectF[] topRects = new RectF[4 + HomeApps.MAX_TOP];
+    // The three tabs and the round buttons at the top right (up to HomeApps.MAX_TOP).
+    private final Spring[] topFocus = new Spring[3 + HomeApps.MAX_TOP];
+    private final RectF[] topRects = new RectF[3 + HomeApps.MAX_TOP];
+    /** The drawer's card focus: the weather card (0) and the panel card (1), whichever stop is on them. */
+    private final Spring[] widgetFocus = new Spring[2];
     private final Spring[] cardFocus = new Spring[Recs.MAX_CARDS];
     /** How open (wide) each card is: 1 for the one at cardIndex, 0 for the others; the widths always add up to the same. */
     private final Spring[] cardOpen = new Spring[Recs.MAX_CARDS];
@@ -407,7 +409,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private int textPrefs = -1;
     private boolean clock24;
     private String textLanguage;
-    private String weatherTitle, nowTemp, highLow, rainText, sunriseText, sunsetText;
+    private String weatherTitle, nowTemp, highLow, rainText, sunriseText, sunsetText, staleText;
+    /** The prices' texts for the quotes card: rebuilt when the prices do, or once a minute (the "ago" count moves). */
+    private final String[] priceText = new String[HomeData.COINS.length], changeText = new String[HomeData.COINS.length];
+    private long textPricesAt;
+    private long textMinute = -1;
     private final String[] hourText = new String[6], hourTempText = new String[6];
     private final String[] dayText = new String[5], dayMaxText = new String[5], dayMinText = new String[5];
     private boolean textDays;   // the weather card shows the next days (Home Settings → Forecast) and has them
@@ -765,6 +771,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             topFocus[i] = new Spring(0.26f, 0.85f, 0);
             topRects[i] = new RectF();
         }
+        for (int i = 0; i < widgetFocus.length; i++) widgetFocus[i] = new Spring(0.26f, 0.85f, 0);
         for (int i = 0; i < topSlide.length; i++) topSlide[i] = new Spring(0.32f, 0.86f, 0);
         for (int i = 0; i < Recs.MAX_CARDS; i++) {
             cardFocus[i] = new Spring(0.32f, 0.78f, 0);
@@ -932,7 +939,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (reorderTop) cancelReorder(true);
         lightButtons.clear();
         lightButtons.addAll(list);
-        if (zone == Z_TOP && topIndex >= 3 + lightButtons.size() + (panelOn() ? 1 : 0)) {
+        if (zone == Z_TOP && topIndex >= 3 + lightButtons.size()) {
             topIndex = 2 + lightButtons.size();
             if (topIndex < 3 && !picksOn()) zone = Z_SHELF;   // without the picks the tabs can't hold focus
             else if (topIndex < 3) selectTab(topIndex);
@@ -942,33 +949,43 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         statusDirty = true;
     }
 
-    /** Where the bottom row sits among the top row's focus targets: after the three tabs and the corner buttons. */
-    private int panelIndex() {
-        return 3 + lightButtons.size();
-    }
-
     /** The bottom row has a page to show: what an app is playing, a headline, or the quotes. */
     private boolean panelOn() {
-        return playingTab != null || (Prefs.techNews() && (!techNews.isEmpty() || HomeData.coinCount() > 0));
+        return playingTab != null || techReady() || quotesReady();
+    }
+
+    /** The panel card's technology page has headlines to show (and the Technology setting is on). */
+    private boolean techReady() {
+        return Prefs.techNews() && !techNews.isEmpty();
+    }
+
+    /** The panel card's quotes page has coins to show (and the Technology setting is on). */
+    private boolean quotesReady() {
+        return Prefs.techNews() && HomeData.coinCount() > 0;
     }
 
     /** The page the row draws: the one remembered, or the other when that one has nothing to show. */
     private String panelPage() {
-        return News.page(Prefs.panel(), Prefs.techNews() && !techNews.isEmpty(), HomeData.coinCount() > 0);
+        return News.page(Prefs.panel(), techReady(), quotesReady());
     }
 
-    /** What TalkBack says for the row: its page, and where that page sits among the two. */
-    private String panelLabel() {
-        boolean quotes = News.PAGE_QUOTES.equals(panelPage());
-        return (quotes ? Ui.tr("Crypto") : Ui.tr("Technology")) + ", "
-                + Ui.trf("{i} of {n}", "i", quotes ? 2 : 1, "n", 2);
+    /** The drawer's panel card has a page to show: technology or the quotes, with the Technology setting on. */
+    private boolean panelCardOn() {
+        return Prefs.techNews() && panelPage() != null;
     }
 
-    /** The row's other page (left/right, or OK while the row has focus), remembered for the next time. */
+    /** Landing on a page stop makes it the page the card and the row show (the weather stop leaves the page alone). */
+    private void showStop(int stop) {
+        String page = News.page(stop);
+        if (page != null) setPanel(page);
+    }
+
+    /** The page the drawer's card stop and the bottom row show, remembered for the next time. */
     private void setPanel(String page) {
         if (Prefs.panel().equals(page)) return;
         Prefs.setPanel(page);
-        heroDirty = true;
+        heroDirty = true;   // the bottom row
+        drawerDirty = true; // and the drawer's panel card, which shows the same page
         wake();
     }
 
@@ -2026,8 +2043,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     /**
      * The bottom row: what an app is playing, or its page - the newest technology headline, or the quotes - at the
-     * right of its line (under the weather in clock mode). The row is a focus target too (topRects[panelIndex()]): a
-     * white pill wraps the line while it has focus, and left/right then move between the two pages.
+     * right of its line (under the weather in clock mode). The row only shows the page: the drawer's card is what
+     * picks it (see widgets).
      */
     private void drawRow(Canvas c) {
         boolean clock = clockMode();
@@ -2040,17 +2057,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         for (int i = 3; i < 3 + lightButtons.size() && !clock; i++) fade = Math.min(fade, 1 - Ui.clamp(topFocus[i].value));
         if (fade <= 0.01f) return;
         int textColor = text.getColor();
-        // On the white pill the line reads dark, whatever the mood made it (as the focused tab's does).
-        float focus = Ui.clamp(topFocus[panelIndex()].value);
-        text.setColor(Ui.alpha(blend(textColor, L_INK, focus), fade));
+        text.setColor(Ui.alpha(textColor, fade));
         // What an app is playing takes the row's page while it plays.
         String line = clock ? playingClock : playingTab;
         if (line != null) {
             float cap = clock ? playingClockCap : playingTabCap, gap = cap * 0.6f;
             float base = clock ? L_QUOTES_BASE * k : (L_TABBAR_TOP + L_TABBAR_H / 2) * k + cap / 2;
             float x = clock ? MARGIN * k : right - playingTabWidth - gap - NowPlaying.barsWidth(cap);
-            float w = clock ? playingClockWidth : playingTabWidth;
-            panelLine(c, x - 12 * k, x + NowPlaying.barsWidth(cap) + gap + w + 12 * k, base, cap, focus);
             NowPlaying.drawBars(c, x, base, cap, text, SystemClock.uptimeMillis() < barsUntil, barRect);
             c.drawText(line, x + NowPlaying.barsWidth(cap) + gap, base, text);
             text.setColor(textColor);
@@ -2072,16 +2085,15 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             if (t == null || !t.matches(story, text.getTextSize(), maxWidth)) t = ticker = new Ticker(story, text, maxWidth);
             float base = clock ? L_QUOTES_BASE * k : (L_TABBAR_TOP + L_TABBAR_H / 2) * k + t.halfCap;
             float x = clock ? MARGIN * k : right - t.width;
-            panelLine(c, x - 12 * k, x + t.width + 12 * k, base, t.cap, focus);
             c.drawText(t.text, x, base, text);
         } else {
-            drawQuotes(c, text, right, clock, textColor, fade, focus);
+            drawQuotes(c, text, right, clock, textColor, fade);
         }
         text.setColor(textColor);
     }
 
     /** The quotes: one line of coins and prices (the row's second page), measured once per set of prices. */
-    private void drawQuotes(Canvas c, Paint text, float right, boolean clock, int textColor, float fade, float focus) {
+    private void drawQuotes(Canvas c, Paint text, float right, boolean clock, int textColor, float fade) {
         // One read of the list, so n always matches the coins drawn below.
         int[] coins = HomeData.active();
         int n = coins.length;
@@ -2093,16 +2105,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         float total = spacing * (n - 1);
         for (int i = 0; i < n; i++) total += q.glyphs[i] + gap + q.widths[i];
         float x = clock ? MARGIN * k : right - total;
-        // The "5 min ago" note hangs off the line's other end, inside the pill (it changes colour with the line).
         String stale = HomeData.staleness(data.pricesAt, 5 * 60_000L);
-        float lineL = x - 12 * k, lineR = x + total + 12 * k;
-        if (!stale.isEmpty()) {
-            if (clock) lineR += 24 * k + staleQuote.measureText(stale) + 12 * k;
-            else lineL -= 24 * k + staleQuote.measureText(stale) + 12 * k;
-        }
-        panelLine(c, lineL, lineR, base, cap, focus);
         int coinBase = clock ? textColor : tone(0xB38E8E93, 0x8CFFFFFF);
-        int coinColor = Ui.alpha(blend(coinBase, L_INK, focus), fade);
+        int coinColor = Ui.alpha(coinBase, fade);
         for (int i = 0; i < n; i++) {
             Glyphs.coin(getContext(), c, HomeData.COINS[coins[i]], x + q.glyphs[i] / 2, base - cap / 2, cap, coinColor);
             x += q.glyphs[i] + gap;
@@ -2110,29 +2115,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             x += q.widths[i] + spacing;
         }
         if (stale.isEmpty()) return;
-        staleQuote.setColor(blend(staleQuote.getColor(), L_INK, focus));
         if (clock) c.drawText(stale, x - spacing + 24 * k + staleQuote.measureText(stale), base, staleQuote);
         else c.drawText(stale, right - total - 24 * k, base, staleQuote);
-    }
-
-    /**
-     * The bottom row as a focus target: the line's rect (so the pointer and TalkBack find the row) and, while it has
-     * focus, the white pill the line sits on - the same one the focused tab and the corner buttons get.
-     */
-    private void panelLine(Canvas c, float left, float lineRight, float base, float cap, float focus) {
-        RectF r = topRects[panelIndex()];
-        float pad = 14 * k;
-        r.set(left, base - cap - pad, lineRight, base + pad);
-        snap(r);
-        if (focus <= 0.01f) return;
-        float rr = r.height() / 2;
-        tmp.set(r);
-        tmp.offset(0, 8 * k * focus);
-        shadow.setColor(Ui.alpha(0xFF000000, tone(0.22f, 0.4f) * focus));
-        shadows.draw(c, tmp, rr, SHADOW_BLUR * k, shadow);
-        fill.setShader(null);
-        fill.setColor(Ui.alpha(0xFFFFFFFF, focus));
-        c.drawRoundRect(r, rr, rr, fill);
     }
 
     private void drawTiles(Canvas c) {
@@ -2383,7 +2367,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             x += tw + gap;
         }
         float cardsTop = CARDS_TOP * k, split = left + (right - left) * 0.585f;
-        boolean wx = Prefs.weather(), qt = Prefs.techNews() && !techNews.isEmpty();
+        boolean wx = Prefs.weather(), qt = panelCardOn();
         // A card that is off gives its room to the other one.
         weatherCard.set(left, cardsTop, qt ? split - 16 * k : right, cardsTop + CARDS_H * k);
         quotesCard.set(wx ? split + 16 * k : left, cardsTop, right, cardsTop + CARDS_H * k);
@@ -2544,8 +2528,24 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         for (int i = 0; i < drawerItems.size(); i++) if (drawerFocus[i].value > 0.02f && (top < 0 || drawerFocus[i].value > drawerFocus[top].value)) top = i;
         for (int i = 0; i < drawerItems.size(); i++) if (i != top) drawDrawerTile(c, i);
         if (top >= 0) drawDrawerTile(c, top);
-        if (Prefs.weather()) drawWeatherCard(c, weatherCard);
-        if (Prefs.techNews() && !techNews.isEmpty()) drawTechCard(c, quotesCard);
+        // The strip's focus rings, over the cards they belong to (the weather card, then the panel card's pages).
+        if (Prefs.weather()) {
+            drawWeatherCard(c, weatherCard);
+            drawCardRing(c, weatherCard, widgetFocus[0].value);
+        }
+        if (panelCardOn()) {
+            drawPanelCard(c, quotesCard);
+            drawCardRing(c, quotesCard, widgetFocus[1].value);
+        }
+    }
+
+    /** The drawer's white focus ring around a card (the shelf's rim, at a drawer card's corner radius). */
+    private void drawCardRing(Canvas c, RectF r, float f) {
+        float fc = Ui.clamp(f);
+        if (fc <= 0.01f) return;
+        rim.setShader(null);
+        rim.setColor(Ui.alpha(0xFFFFFFFF, 0.6f * fc));
+        c.drawRoundRect(r, 30 * k, 30 * k, rim);
     }
 
     /** Square drawer button: symbol and name; an input with no device is dimmed. Focused: white, with dark text. */
@@ -2672,6 +2672,17 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             int rain = HomeData.rainInHours(wx, System.currentTimeMillis());
             rainText = rain < 0 ? "" : rain == 0 ? Ui.tr("Rain now") : Ui.trf("Rain in {hours} h", "hours", rain);
         }
+        // The prices' texts: rebuilt when the prices change, or once a minute (the "12 min ago" count moves).
+        if (data.pricesAt != textPricesAt || minute != textMinute || settings) {
+            textPricesAt = data.pricesAt;
+            textMinute = minute;
+            String stale = HomeData.staleness(data.pricesAt, 5 * 60_000L);
+            staleText = stale.isEmpty() ? Ui.tr("24h change") : Ui.trf("quotes|{ago}", "ago", stale);
+            for (int i = 0; i < HomeData.COINS.length; i++) {
+                priceText[i] = HomeData.brl(data.prices[i]);
+                changeText[i] = HomeData.change(data.changes[i]);
+            }
+        }
     }
 
     /** The tech card's lines ("Source · headline", cut to fit), made once per list and width. */
@@ -2695,20 +2706,55 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         return x + sw + 10 * k + cardDim.measureText(label);
     }
 
-    /** The latest technology headlines, with the source (the crypto quotes' replacement). */
-    private void drawTechCard(Canvas c, RectF r) {
+    /** The drawer's panel card: the technology headlines or the quotes, whichever page the strip landed on. */
+    private void drawPanelCard(Canvas c, RectF r) {
         drawerCard(c, r);
-        if (Ui.LEGACY) quotesSnapshot.draw(c, r, drawerCardsKey(), cc -> drawTech(cc, r));
+        boolean quotes = News.PAGE_QUOTES.equals(panelPage());
+        if (Ui.LEGACY) quotesSnapshot.draw(c, r, drawerCardsKey(),
+                cc -> { if (quotes) drawPrices(cc, r); else drawTech(cc, r); });
+        else if (quotes) drawPrices(c, r);
         else drawTech(c, r);
     }
 
     /**
-     * What the drawer cards show depends on: the data, the settings, the language, day or night, and the minute (the
-     * sunrise and sunset, "12 min ago").
+     * What the drawer cards show depends on: the data, the settings, the language, day or night, the panel card's
+     * page, and the minute (the sunrise and sunset, "12 min ago"). The page is in the key so a flip doesn't leave the
+     * last page's frame standing.
      */
     private String drawerCardsKey() {
-        return data.weatherAt + "|" + techAt + "|" + Prefs.version + "|" + Ui.language + "|"
+        return data.weatherAt + "|" + data.pricesAt + "|" + techAt + "|" + panelPage() + "|"
+                + Prefs.version + "|" + Ui.language + "|"
                 + Float.floatToIntBits(dark()) + "|" + System.currentTimeMillis() / 60_000;
+    }
+
+    /**
+     * Prices in the configured currency with the 24 h change (green/red, like Apple's Stocks app) - the quotes page of
+     * the drawer's panel card.
+     */
+    private void drawPrices(Canvas c, RectF r) {
+        float x = r.left + 34 * k, right = r.right - 34 * k;
+        refreshDrawerText();
+        c.drawText(Ui.tr("Crypto"), x, r.top + 54 * k, cardTitle);
+        c.drawText(staleText, right, r.top + 54 * k, cardDimRight);
+        float cap = Ui.cap(cardText);
+        int[] coins = HomeData.active();
+        for (int j = 0; j < coins.length; j++) {
+            int i = coins[j];
+            float base = r.top + (110 + 52 * j) * k, mid = base - cap / 2;
+            float gw = Glyphs.width(getContext(), HomeData.COINS[i], cap);
+            Glyphs.coin(getContext(), c, HomeData.COINS[i], x + 14 * k, mid, cap, tone(L_DIM, 0xCCFFFFFF));
+            c.drawText(HomeData.coinName(i), x + Math.max(gw, 28 * k) / 2 + 30 * k, base, cardText);
+            c.drawText(priceText[i], right - 128 * k, base, pricePaint);
+            double change = data.changes[i];
+            if (Double.isNaN(change)) continue;
+            int color = change >= 0 ? tone(0xFF248A3D, UP_COLOR) : tone(0xFFD70015, DOWN_COLOR);
+            tmp.set(right - 108 * k, mid - 17 * k, right, mid + 17 * k);
+            fill.setShader(null);
+            fill.setColor(Ui.alpha(color, 0.2f));
+            c.drawRoundRect(tmp, 17 * k, 17 * k, fill);
+            changePaint.setColor(color);
+            c.drawText(changeText[i], tmp.centerX(), mid + Ui.halfCap(changePaint), changePaint);
+        }
     }
 
     /**
@@ -2765,6 +2811,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         boolean tilesChanged = aim(tileFocus, !sheetOpen && zone == Z_SHELF ? shelfIndex : -1, snap);
         boolean statusChanged = aim(statusFocus, !sheetOpen && zone == Z_STATUS ? statusIndex : -1, snap);
         boolean drawerChanged = aim(drawerFocus, !sheetOpen && zone == Z_DRAWER ? drawerIndex : -1, snap);
+        // The strip's focus: the weather card (0) or the panel card (1), whichever stop is on them.
+        drawerChanged |= aim(widgetFocus, !sheetOpen && zone == WIDGETS
+                ? (widgetIndex == News.STOP_WEATHER ? 0 : 1) : -1, snap);
         boolean heroChanged = heroFocus.target != (!sheetOpen && zone == Z_HERO ? 1 : 0);
         heroFocus.target = !sheetOpen && zone == Z_HERO ? 1 : 0;
         if (snap) heroFocus.snap(heroFocus.target);
@@ -3423,7 +3472,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
      */
     private int topAt(float x, float y) {
         int hit = hit(topRects, x, y);
-        int last = 3 + lightButtons.size() + (panelOn() ? 1 : 0);
+        int last = 3 + lightButtons.size();
         return hit >= last || hit >= 0 && hit < 3 && !picksMode() ? -1 : hit;
     }
 
@@ -3648,12 +3697,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 }
                 break;
             case WIDGETS: {
-                List<Integer> on = widgets();
-                int at = on.indexOf(widgetIndex);
-                if (dy < 0 || at < 0) {
+                int[] on = widgets();
+                int p = at(on, widgetIndex);
+                if (dy < 0 || p < 0) {
                     zone = Z_DRAWER;
-                } else if (dx != 0 && at + dx >= 0 && at + dx < on.size()) {
-                    widgetIndex = on.get(at + dx);
+                } else if (dx != 0) {
+                    // Left/right walks the strip: the weather, then the panel card's pages (wrapping around).
+                    widgetIndex = News.step(on, widgetIndex, dx);
+                    showStop(widgetIndex);
                 } else {
                     return;
                 }
@@ -3666,10 +3717,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     drawerIndex = next;
                 } else if (dy < 0) {
                     closeDrawer();
-                } else if (talkBack() && !widgets().isEmpty()) {
-                    // Only with TalkBack: the widgets are there to be read, and this is how it gets to them.
+                } else if (dy > 0 && widgets().length > 0) {
+                    // Down from the row reaches the cards: the strip's first stop (the weather card, then the pages).
                     zone = WIDGETS;
-                    widgetIndex = widgets().get(0);
+                    widgetIndex = widgets()[0];
+                    showStop(widgetIndex);
                 } else {
                     return;
                 }
@@ -3771,7 +3823,16 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
         HomeApps.Item it;
         RectF r;
-        if (!sheetOpen && zone == WIDGETS) return;   // a widget is only read
+        if (!sheetOpen && zone == WIDGETS) {
+            // OK on the panel card flips it to its other page (the weather card has no other page).
+            int next = News.ok(widgets(), widgetIndex);
+            if (next != widgetIndex) {
+                widgetIndex = next;
+                showStop(next);
+                retarget(false);
+            }
+            return;
+        }
         if (sheetOpen) {
             if (others.isEmpty()) return;
             it = others.get(gridIndex);
@@ -3792,10 +3853,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         } else if (zone == Z_TOP) {
             if (topIndex < 3) {
                 selectTab(topIndex);
-                return;
-            }
-            if (topIndex == panelIndex()) {   // OK on the row shows its other page
-                setPanel(News.step(Prefs.panel(), 1));
                 return;
             }
             it = lightButtons.get(topIndex - 3);
@@ -4380,15 +4437,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             for (int i = 0; i < others.size(); i++) out.add(a11yId(GRID, i));
             return;
         }
-        int topLast = 3 + lightButtons.size() + (panelOn() ? 1 : 0);
+        int topLast = 3 + lightButtons.size();
         for (int i = picksMode() ? 0 : 3; i < topLast; i++) out.add(a11yId(Z_TOP, i));
         for (int i = 0; i < Math.min(Recs.MAX_CARDS, cards.size()); i++) out.add(a11yId(Z_CARDS, i));
         if (rowMode()) for (int i = 0; i < watching.size(); i++) out.add(a11yId(Z_WATCH, i));
         if (continueMode() && spokenWatchNote() != null) out.add(a11yId(WATCH_NOTE, 0));   // the row's note, read as text
         for (int i = shelfFirst; i < Math.min(shelf.size(), shelfFirst + shelfVisible); i++) out.add(a11yId(Z_SHELF, i));
         for (int i = 0; i < drawerItems.size(); i++) out.add(a11yId(Z_DRAWER, i));
-        if (drawerOpen && Prefs.weather()) out.add(a11yId(WIDGETS, 0));
-        if (drawerOpen && Prefs.techNews() && !techNews.isEmpty()) out.add(a11yId(WIDGETS, 1));
+        for (int stop : widgets()) out.add(a11yId(WIDGETS, stop));
     }
 
     private String a11yText(int id) {
@@ -4409,7 +4465,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     return Ui.trf("Moving {app}, position {n} of {total}",
                             "app", label(lightButtons, i - 3), "n", i - 2, "total", lightButtons.size());
                 }
-                if (i == panelIndex()) return panelLabel();
                 if (i >= 3) return label(lightButtons, i - 3);
                 return Ui.trf("{name}, tab {i} of {n}", "name", tabs()[i], "i", i + 1, "n", 3);
             case Z_CARDS: return i < cards.size() ? pickText(cards.get(i)) : "";
@@ -4426,7 +4481,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 }
                 return label(shelf, i);
             case Z_DRAWER: return label(drawerItems, i);
-            case WIDGETS: return i == 0 ? weatherText() : techText();
+            case WIDGETS: return i == News.STOP_WEATHER ? weatherText()
+                    : i == News.STOP_TECH ? techText() : quotesText();
             case WATCH_NOTE: {
                 String note = continueMode() ? spokenWatchNote() : null;
                 return note == null ? "" : note;
@@ -4464,10 +4520,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 break;
             }
             case Z_TOP:
-                if (i >= 3 + lightButtons.size() + (panelOn() ? 1 : 0)) return false;
+                if (i >= 3 + lightButtons.size()) return false;
                 a11yRect.set(topRects[i]);
-                // The row is drawn with the tabs (hero layer); the corner buttons live in the status one.
-                dy = (i < 3 || i == panelIndex() ? heroLayer : status).getTranslationY();
+                // The corner buttons live in the status layer; the tabs with the hero one.
+                dy = (i < 3 ? heroLayer : status).getTranslationY();
                 break;
             case Z_CARDS:
                 if (i >= Math.min(Recs.MAX_CARDS, cards.size())) return false;
@@ -4543,13 +4599,16 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
     }
 
-    /** The drawer's widgets that are on (0 weather, 1 technology news), with the drawer open. */
-    private List<Integer> widgets() {
-        List<Integer> out = new ArrayList<>();
-        if (!drawerOpen) return out;
-        if (Prefs.weather()) out.add(0);
-        if (Prefs.techNews() && !techNews.isEmpty()) out.add(1);
-        return out;
+    /** The drawer's card stops, in order: the ones with something to show (the strip the arrows walk). */
+    private int[] widgets() {
+        if (!drawerOpen) return News.strip(false, false, false);
+        return News.strip(Prefs.weather(), techReady(), quotesReady());
+    }
+
+    /** A stop's place in the strip, or -1 when the strip doesn't have it any more. */
+    private static int at(int[] strip, int stop) {
+        for (int i = 0; i < strip.length; i++) if (strip[i] == stop) return i;
+        return -1;
     }
 
     /**
@@ -4566,13 +4625,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             wake();
         }
     };
-
-    /** A spoken-feedback service (TalkBack) is on. */
-    private boolean talkBack() {
-        AccessibilityManager am = (AccessibilityManager) getContext().getSystemService(Context.ACCESSIBILITY_SERVICE);
-        return am != null && am.isEnabled()
-                && !am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_SPOKEN).isEmpty();
-    }
 
     /** TalkBack moved to an item: the remote's focus goes there (opening or closing the drawer on the way). */
     private void a11yFocus(int id) {
@@ -4603,11 +4655,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 drawerIndex = i;
                 break;
             case WIDGETS:
-                if (!widgets().contains(i)) return;
+                if (at(widgets(), i) < 0) return;
                 widgetIndex = i;
+                showStop(i);   // landing on a page stop makes it the page the card shows
                 break;
             case Z_TOP:
-                if (i >= 3 + lightButtons.size() + (panelOn() ? 1 : 0) || (i < 3 && !picksMode())) return;
+                if (i >= 3 + lightButtons.size() || (i < 3 && !picksMode())) return;
                 if (drawerOpen) closeDrawer();
                 topIndex = i;
                 if (i < 3) selectTab(i);
@@ -4688,19 +4741,6 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         return s.toString();
     }
 
-    /** The quotes card as TalkBack reads it: each coin with its price and 24 h change. */
-    private String quotesText() {
-        StringBuilder s = new StringBuilder(Ui.tr("Crypto"));
-        String stale = HomeData.staleness(data.pricesAt, 5 * 60_000L);
-        s.append(", ").append(stale.isEmpty() ? Ui.tr("24h change") : Ui.trf("quotes|{ago}", "ago", stale)).append('.');
-        for (int i : HomeData.active()) {
-            s.append(' ').append(HomeData.coinName(i)).append(' ').append(HomeData.coinPrice(i, data.prices[i]));
-            if (!Double.isNaN(data.changes[i])) s.append(", ").append(HomeData.change(data.changes[i]));
-            s.append('.');
-        }
-        return s.toString();
-    }
-
     /** The technology card as TalkBack reads it: each headline with its source. */
     private String techText() {
         StringBuilder s = new StringBuilder(Ui.tr("Technology")).append('.');
@@ -4708,6 +4748,17 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         for (int i = 0; i < n; i++) {
             News.Story story = techNews.get(i);
             s.append(' ').append(story.source).append(": ").append(story.title).append('.');
+        }
+        return s.toString();
+    }
+
+    /** What TalkBack says for the panel card's quotes page: each coin with its price and its 24 h change. */
+    private String quotesText() {
+        StringBuilder s = new StringBuilder(Ui.tr("Crypto")).append('.');
+        for (int i : HomeData.active()) {
+            s.append(' ').append(HomeData.coinName(i)).append(": ").append(HomeData.brl(data.prices[i]));
+            if (!Double.isNaN(data.changes[i])) s.append(", ").append(HomeData.change(data.changes[i]));
+            s.append('.');
         }
         return s.toString();
     }
@@ -4732,11 +4783,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             topRects[3 + i].set(right - b, cy - b / 2, right, cy + b / 2);
             right -= b + L_BUTTON_GAP * k;
         }
-        // The bottom row's slot, after the buttons: its whole line (drawRow narrows it to what the line draws).
-        float rowTop = (clockMode() ? L_QUOTES_BASE - 44 : L_TABBAR_TOP) * k;
-        float rowBottom = (clockMode() ? L_QUOTES_BASE + 14 : L_TABBAR_TOP + L_TABBAR_H) * k;
-        topRects[panelIndex()].set(MARGIN * k, rowTop, CONTENT_R * k, rowBottom);
-        snap(topRects[panelIndex()]);
+        // The bottom row's slot is gone: the drawer's card is what picks the page now (see widgets).
         float top = L_CARDS_TOP * k, ch = L_CARD_H * k, g = L_CARD_GAP * k, left = MARGIN * k, tall = L_TALL_W * k;
         for (HomeApps.Item it : lightButtons) {
             Symbols.warm(getContext(), it.symbol, 27 * k);
@@ -5802,17 +5849,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 }
                 break;
             case Z_TOP:
-                if (dx != 0 && topIndex == panelIndex() && panelOn()) {   // on the row: left/right moves between pages
-                    setPanel(News.step(Prefs.panel(), dx));
-                    return true;
-                }
                 if (dx != 0 && !picksMode() && topIndex + dx < 3) return true;   // no tabs to the left
                 if (dy > 0 && !picksMode()) {
                     zone = rowMode() && !watching.isEmpty() ? Z_WATCH : Z_SHELF;
                     break;
                 }
                 if (dx != 0) {
-                    int last = 2 + lightButtons.size() + (panelOn() ? 1 : 0);
+                    int last = 2 + lightButtons.size();
                     int next = Math.max(picksMode() ? 0 : 3, Math.min(last, topIndex + dx));
                     if (next == topIndex) return true;
                     topIndex = next;
@@ -5824,10 +5867,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                         zone = Z_CARDS;
                         cardIndex = nearest(cardRects, cards.size(), topRects[topIndex].centerX());
                     }
-                } else if (topIndex == panelIndex() && !lightButtons.isEmpty()) {
-                    topIndex = 2 + lightButtons.size();   // up from the row reaches the corner buttons
                 } else if (topIndex < 3 && !lightButtons.isEmpty()) {
-                    topIndex = 3;   // up from the tabs reaches the corner buttons without walking the row
+                    topIndex = 3;   // up from the tabs reaches the corner buttons
                 } else {
                     return true;
                 }

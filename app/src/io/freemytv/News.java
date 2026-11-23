@@ -108,6 +108,40 @@ final class News {
         return PAGES[Math.floorMod((PAGE_QUOTES.equals(page) ? 1 : 0) + dir, PAGES.length)];
     }
 
+    /** The drawer's card stops: the weather card (0), then the panel card's technology page (1) and quotes page (2). */
+    static final int STOP_WEATHER = 0, STOP_TECH = 1, STOP_QUOTES = 2;
+
+    /** The stops the drawer walks, in order: the ones with something to show (the weather, then the card's pages). */
+    static int[] strip(boolean weather, boolean techReady, boolean quotesReady) {
+        int[] out = new int[(weather ? 1 : 0) + (techReady ? 1 : 0) + (quotesReady ? 1 : 0)];
+        int at = 0;
+        if (weather) out[at++] = STOP_WEATHER;
+        if (techReady) out[at++] = STOP_TECH;
+        if (quotesReady) out[at++] = STOP_QUOTES;
+        return out;
+    }
+
+    /** The stop left/right lands on: a walk of the strip that wraps around; a stop that's gone starts at the first. */
+    static int step(int[] strip, int stop, int dir) {
+        if (strip.length == 0) return stop;
+        for (int i = 0; i < strip.length; i++) {
+            if (strip[i] == stop) return strip[Math.floorMod(i + dir, strip.length)];
+        }
+        return strip[0];
+    }
+
+    /** OK on a stop: the panel card's other page, when it has one to show (the weather card has no other page). */
+    static int ok(int[] strip, int stop) {
+        int other = stop == STOP_TECH ? STOP_QUOTES : stop == STOP_QUOTES ? STOP_TECH : stop;
+        for (int s : strip) if (s == other) return other;
+        return stop;
+    }
+
+    /** The page a stop shows: the weather stop shows no page. */
+    static String page(int stop) {
+        return stop == STOP_QUOTES ? PAGE_QUOTES : stop == STOP_TECH ? PAGE_TECH : null;
+    }
+
     static final long CACHE_MS = 20 * 60_000L;   // a feed's headlines change by the minute; 20 is plenty for a TV
 
     /** Google TV's browser stub resolves and starts even with no browser, then closes at once: not a usable handler. */

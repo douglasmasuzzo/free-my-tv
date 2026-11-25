@@ -176,6 +176,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private float night, sunset;        // derived from `mood`
     private boolean lateNight;          // the fixed schedule's 22:00–05:29 badge
     private String themeSymbol = Theme.periodSymbol(Theme.PERIOD_LIGHT);   // the active theme's status icon (R2)
+    // The background video for the period now (R4), the first child: under every layer, so the sky (and a pick's
+    // photo) draws over it. null without a URL for any period, on a low-Ram TV, or on LG and Samsung (the gradient).
+    private final HomeVideo video;
+    /** The video's centre-crop rect: with the video's own aspect, bigger than the screen, cut by it. */
+    private int videoLeft, videoTop;
     private Shader sunsetGradient;
     private final int[] glassNight = new int[Backdrop.GW * Backdrop.GH], frostNight = new int[Backdrop.FW * Backdrop.FH];
     private final int[] neutralGlassPx = new int[Backdrop.GW * Backdrop.GH], neutralFrostPx = new int[Backdrop.FW * Backdrop.FH];
@@ -663,6 +668,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         toastLayer = new Layer(a, TOAST);
         menuLayer = new Layer(a, MENU);
         recentLayer = new Layer(a, RECENT);
+        // The background video (R4): only where a period has a URL, and never on a low-Ram TV (decoding on top of
+        // everything the home screen already does). Added at 0 below, so every layer draws over it.
+        video = videoUrls() && !HomeApps.lowRam(a) ? new HomeVideo(a, () -> sky.invalidate()) : null;
         // Hardware layers on the GPU: only the one that changed is redrawn; moving, fading and scaling stay cheap.
         // Not on Android 8 to 11: on older GPUs (a Mi Box 3's Mali-450) redrawing and compositing a big layer on every
         // frame cost more than drawing straight to the screen (measured: focus on the picks 33 → 12 ms a frame, the
@@ -672,6 +680,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             v.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);   // TalkBack reads the items (Spoken)
             addView(v);
         }
+        if (video != null) addView(video, 0);   // behind them all: the gradient (or a pick's photo) is drawn over it
         setContentDescription("Free My TV");
         recentLayer.setVisibility(INVISIBLE);
         drawerLayer.setVisibility(INVISIBLE);
@@ -713,6 +722,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (running) return;
         running = true;
         checkNight(false);
+        if (video != null) video.resume();   // the period's URL again, from the top
         boolean h24 = Ui.h24();
         if (h24 != clock24) {   // 12/24 hours changed (the TV's or the Clock row's): the clock and the drawer's times again
             clock24 = h24;
@@ -772,6 +782,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         handler.removeCallbacks(reloadSoon);
         handler.removeCallbacks(bars);
         playing.stop();
+        if (video != null) video.pause();   // an app took the screen: no decoding behind it
         data.removeListener(this);
         recs.removeListener(this);
         if (tvInputs != null) tvInputs.unregisterCallback(inputCallback);
@@ -906,6 +917,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         int width = MeasureSpec.getSize(widthSpec), height = MeasureSpec.getSize(heightSpec);
         float kk = width / 1920f;
         measure(sky, width, height);
+        measureVideo(width, height);
         measure(heroLayer, width, Math.round(790 * kk));
         // The icons at the top left need the whole width; with them off the layer keeps its old size (the corner buttons
         // only), so the GPU still composites a small layer.
@@ -927,10 +939,33 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         v.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
     }
 
+    /**
+     * The background video, centre-cropped (R4): a rect with the video's own aspect, at least as big as the screen and
+     * centred on it, so the view draws the video filling the screen without distortion and the parent's clip cuts the
+     * rest. Without the codec's size yet it is laid out as the screen and laid out again when the size arrives.
+     */
+    private void measureVideo(int width, int height) {
+        if (video == null) return;
+        int vw = video.videoWidth(), vh = video.videoHeight();
+        if (vw <= 0 || vh <= 0) {
+            videoLeft = videoTop = 0;
+            measure(video, width, height);
+            return;
+        }
+        float s = Math.max(width / (float) vw, height / (float) vh);
+        int cw = Math.max(width, Math.round(vw * s)), ch = Math.max(height, Math.round(vh * s));
+        videoLeft = (width - cw) / 2;
+        videoTop = (height - ch) / 2;
+        measure(video, cw, ch);
+    }
+
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
         int width = r - l, height = b - t;
         float kk = width / 1920f;
         sky.layout(0, 0, width, height);
+        if (video != null) {
+            video.layout(videoLeft, videoTop, videoLeft + video.getMeasuredWidth(), videoTop + video.getMeasuredHeight());
+        }
         place(heroLayer, 0, 0);
         place(status, statusWide ? 0 : width - status.getMeasuredWidth(), 0);
         place(platter, 0, Math.round(750 * kk));
@@ -1402,6 +1437,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     // MARK: - Night look
 
+    /** Whether config.properties gave any period a video (R4): without one there is never anything to play. */
+    private static boolean videoUrls() {
+        return !Config.VIDEO_LIGHT.isEmpty() || !Config.VIDEO_SUNSET.isEmpty()
+                || !Config.VIDEO_DARK.isEmpty() || !Config.VIDEO_LATE.isEmpty();
+    }
+
     /** The appearance right now (from the sun at your location or the fixed schedule); `animate`: with the transition. */
     private void checkNight(boolean animate) {
         long now = System.currentTimeMillis();
@@ -1410,6 +1451,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                 : Theme.PERIOD_LIGHT.equals(period) ? MOOD_LIGHT : MOOD_DARK;
         lateNight = data.isLate(now);
         themeSymbol = Theme.periodSymbol(period);   // the status icon follows a theme switch (resume and onData)
+        // The background video follows the period too (R4), before the return below: late night and dark share a
+        // mood but not a video.
+        if (video != null) {
+            video.period(Theme.video(period, Config.VIDEO_LIGHT, Config.VIDEO_SUNSET, Config.VIDEO_DARK, Config.VIDEO_LATE));
+        }
         if (want == moodTarget) return;
         moodTarget = want;
         if (animate && running) {
@@ -4856,40 +4902,55 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         float e = bgFadeAt == 0 ? 1 : fadeEase(bgFadeAt, up);
         boolean fading = bgFadeAt != 0;
         // Drawer open: the background lightens (by day) or darkens (at night), as a filter on the drawing itself.
-        android.graphics.ColorFilter v = veil(tone(0.32f, 0.42f) * Ui.clamp(drawer.value), blend(0xFFFFFFFF, 0xFF000000, night));
+        float veilNow = tone(0.32f, 0.42f) * Ui.clamp(drawer.value);
+        android.graphics.ColorFilter v = veil(veilNow, blend(0xFFFFFFFF, 0xFF000000, night));
         if (bgTo == null || (fading && bgFrom == null)) {
-            if (lightGradient == null) lightGradient = Ui.gradient(h, 0xFFF5F5F7, 0xFFE2E2E7);
-            if (nightGradient == null) nightGradient = Ui.gradient(h, 0xFF1C1C1E, 0xFF0B0B0D);
-            fill.setColorFilter(v);
-            fill.setColor(0xFF000000);
-            if (continueMode()) {
-                drawTint(c);
-            } else if (night < 0.999f) {
-                fill.setShader(lightGradient);
-                c.drawRect(screen, fill);
+            if (video != null && video.onScreen()) {
+                // The video is behind this layer (HomeVideo): leave it showing, with only the drawer's veil over it
+                // (the same tint the filter below would have laid on the gradient).
+                fill.setShader(null);
+                fill.setColorFilter(null);
+                int a = Math.round(255 * veilNow);
+                if (a > 0) {
+                    fill.setColor(blend(0xFFFFFFFF, 0xFF000000, night));
+                    fill.setAlpha(a);
+                    c.drawRect(screen, fill);
+                    fill.setAlpha(255);
+                }
+            } else {
+                if (lightGradient == null) lightGradient = Ui.gradient(h, 0xFFF5F5F7, 0xFFE2E2E7);
+                if (nightGradient == null) nightGradient = Ui.gradient(h, 0xFF1C1C1E, 0xFF0B0B0D);
+                fill.setColorFilter(v);
+                fill.setColor(0xFF000000);
+                if (continueMode()) {
+                    drawTint(c);
+                } else if (night < 0.999f) {
+                    fill.setShader(lightGradient);
+                    c.drawRect(screen, fill);
+                }
+                if (sunset > 0.001f && !continueMode()) {
+                    if (sunsetGradient == null) sunsetGradient = Ui.gradient(h, 0xFFFFE0B2, 0xFFF28C6B);
+                    fill.setShader(sunsetGradient);
+                    fill.setAlpha(Math.round(255 * sunset));
+                    c.drawRect(screen, fill);
+                    fill.setAlpha(255);
+                }
+                if (night > 0.001f && !continueMode()) {
+                    fill.setShader(nightGradient);
+                    fill.setAlpha(Math.round(255 * night));
+                    c.drawRect(screen, fill);
+                    fill.setAlpha(255);
+                }
+                if (sunset > 0.001f && !continueMode()) {
+                    if (sunsetGradient == null) sunsetGradient = Ui.gradient(h, 0xFFFFE0B2, 0xFFF28C6B);
+                    fill.setShader(sunsetGradient);
+                    fill.setAlpha(Math.round(255 * sunset));
+                    c.drawRect(screen, fill);
+                    fill.setAlpha(255);
+                }
+                fill.setShader(null);
+                fill.setColorFilter(null);
             }
-            if (sunset > 0.001f && !continueMode()) {
-                if (sunsetGradient == null) sunsetGradient = Ui.gradient(h, 0xFFFFE0B2, 0xFFF28C6B);
-                fill.setShader(sunsetGradient);
-                fill.setAlpha(Math.round(255 * sunset));
-                c.drawRect(screen, fill);
-                fill.setAlpha(255);
-            }
-            if (night > 0.001f && !continueMode()) {
-                fill.setShader(nightGradient);
-                fill.setAlpha(Math.round(255 * night));
-                c.drawRect(screen, fill);
-                fill.setAlpha(255);
-            }
-            if (sunset > 0.001f && !continueMode()) {
-                if (sunsetGradient == null) sunsetGradient = Ui.gradient(h, 0xFFFFE0B2, 0xFFF28C6B);
-                fill.setShader(sunsetGradient);
-                fill.setAlpha(Math.round(255 * sunset));
-                c.drawRect(screen, fill);
-                fill.setAlpha(255);
-            }
-            fill.setShader(null);
-            fill.setColorFilter(null);
         }
         imagePaint.setColorFilter(v);
         if (fading && bgFrom != null) drawLightImage(c, bgFrom, bgTo == null ? 1 - e : 1);

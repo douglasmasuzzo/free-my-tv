@@ -96,6 +96,11 @@ lan_server() {   # lan_server <key>: checks it; the host of an http:// one joins
 }
 lan_server immich_server
 lan_server home_assistant_url
+# The home screen's background videos (R4), one per theme period: same rule, their hosts join LAN_HTTP_HOSTS.
+lan_server video_light
+lan_server video_sunset
+lan_server video_dark
+lan_server video_late
 # Keys that would let another app on the TV into the user's own servers stay out of the APK: tools/send_key.py sends
 # them to the TV (Secrets).
 for key in immich_api_key home_assistant_token; do
@@ -129,6 +134,10 @@ final class Config {
     static final String TEMPERATURE = "$(prop temperature auto)";
     static final String HIDE_SERVICES = "$(prop hide_services '')";
     static final String THEME = "$(prop theme auto)";
+    static final String VIDEO_LIGHT = "$(prop video_light '')";    // the home screen's background video per period
+    static final String VIDEO_SUNSET = "$(prop video_sunset '')";  // (R4): "" keeps the gradient for that period
+    static final String VIDEO_DARK = "$(prop video_dark '')";
+    static final String VIDEO_LATE = "$(prop video_late '')";
     static final String IMMICH_SERVER = "$(prop immich_server '')";
     static final String HA_URL = "$(prop home_assistant_url '')";
     static final String HA_ENTITIES = "$(prop home_assistant_entities '')";

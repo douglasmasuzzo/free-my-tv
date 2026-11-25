@@ -69,6 +69,18 @@ final class Theme {
         return "sunny";
     }
 
+    /**
+     * The background video for a period (R4): config.properties' video_light, video_sunset, video_dark and video_late
+     * for the four periods. "" when the period has none, and the gradient shows instead. An unknown period reads as
+     * light, as periodSymbol does.
+     */
+    static String video(String period, String light, String sunset, String dark, String late) {
+        if (PERIOD_SUNSET.equals(period)) return sunset;
+        if (PERIOD_DARK.equals(period)) return dark;
+        if (PERIOD_LATE.equals(period)) return late;
+        return light;
+    }
+
     /** Night now: dark or late night (the schedule's 18:00–05:29). */
     static boolean isNight(String mode, int now, int sunrise, int sunset, int start, int end) {
         String p = period(mode, now, sunrise, sunset);

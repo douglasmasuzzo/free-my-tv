@@ -114,6 +114,25 @@ public final class ThemeTest {
         check(Theme.EVENING == 18 * H, "the evening starts at 18:00");
         check(Theme.NIGHT == 22 * H, "late night starts at 22:00");
 
+        // The background video per period (R4): the period's own key, "" for one without a key (the gradient shows).
+        String day = "http://nas.local/v/day.mp4", eve = "http://nas.local/v/sunset.mp4",
+                night = "https://cdn.example/v/night.mp4", late = "http://nas.local/v/late.mp4";
+        check(Theme.video(Theme.PERIOD_LIGHT, day, eve, night, late).equals(day), "light plays the light video");
+        check(Theme.video(Theme.PERIOD_SUNSET, day, eve, night, late).equals(eve), "sunset plays the sunset video");
+        check(Theme.video(Theme.PERIOD_DARK, day, eve, night, late).equals(night), "dark plays the dark video");
+        check(Theme.video(Theme.PERIOD_LATE, day, eve, night, late).equals(late), "late night plays the late video");
+        check(Theme.video("sepia", day, eve, night, late).equals(day), "an unknown period reads as light");
+        check(Theme.video(null, day, eve, night, late).equals(day), "no period reads as light");
+        check(Theme.video(Theme.PERIOD_DARK, "", "", "", "").isEmpty(), "no keys at all: no video, the gradient");
+        check(Theme.video(Theme.PERIOD_SUNSET, day, "", night, "").isEmpty(),
+                "a period without its key keeps the gradient");
+        check(Theme.video(Theme.PERIOD_DARK, day, eve, "", late).isEmpty(),
+                "the dark key alone decides the night");
+        check(Theme.video(Theme.PERIOD_LATE, day, eve, night, "").isEmpty(),
+                "late night keeps the gradient, not another period's video");
+        check(Theme.video(Theme.PERIOD_DARK, day, eve, night, late).equals(night),
+                "each period only ever plays its own video");
+
         System.out.println("Theme: " + assertions + " assertions passed");
     }
 }

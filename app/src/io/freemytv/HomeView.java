@@ -195,6 +195,8 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private final HomeVideo video;
     /** The video's centre-crop rect: with the video's own aspect, bigger than the screen, cut by it. */
     private int videoLeft, videoTop;
+    /** The test window (KEYCODE_TV): the video over every layer at the top centre, instead of behind them full screen. */
+    private boolean videoWindow;
     private Shader sunsetGradient;
     private final int[] glassNight = new int[Backdrop.GW * Backdrop.GH], frostNight = new int[Backdrop.FW * Backdrop.FH];
     private final int[] neutralGlassPx = new int[Backdrop.GW * Backdrop.GH], neutralFrostPx = new int[Backdrop.FW * Backdrop.FH];
@@ -1063,7 +1065,24 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
      */
     private void measureVideo(int width, int height) {
         if (video == null) return;
+        float kk = width / 1920f;
         int vw = video.videoWidth(), vh = video.videoHeight();
+        if (videoWindow) {
+            // The test window: the video's own aspect inside a 400x225 box at the top centre, clear of the status
+            // icons, the corner buttons, the shelf and the clock (nothing is cropped, nothing is distorted).
+            int bw = Math.round(400 * kk), bh = Math.round(225 * kk);
+            videoLeft = (width - bw) / 2;
+            videoTop = Math.round(20 * kk);
+            if (vw <= 0 || vh <= 0) {
+                measure(video, bw, bh);
+                return;
+            }
+            float s = Math.min(bw / (float) vw, bh / (float) vh);
+            int cw = Math.round(vw * s), ch = Math.round(vh * s);
+            videoLeft = (width - cw) / 2;   // the fitted rect, centred in the box's place
+            measure(video, cw, ch);
+            return;
+        }
         if (vw <= 0 || vh <= 0) {
             videoLeft = videoTop = 0;
             measure(video, width, height);
@@ -1074,6 +1093,21 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         videoLeft = (width - cw) / 2;
         videoTop = (height - ch) / 2;
         measure(video, cw, ch);
+    }
+
+    /**
+     * The test window for the background video (R4, KEYCODE_TV): over every layer at the top centre, so the loop and
+     * the period's change stay visible while the rest of the home screen is tested; then back behind the layers, full
+     * screen. Lifted with translationZ rather than moved in the child list: removing the TextureView would destroy its
+     * surface and start the video over.
+     */
+    private void toggleVideoWindow() {
+        if (video == null) return;
+        videoWindow = !videoWindow;
+        video.setTranslationZ(videoWindow ? 4 : 0);   // drawn after every Z=0 layer while it is a window
+        requestLayout();
+        sky.invalidate();   // the gradient comes back behind it (or leaves the background to it again)
+        video.invalidate();
     }
 
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
@@ -3646,6 +3680,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     okDown = okHeld = false;
                 }
                 return true;
+            case KeyEvent.KEYCODE_TV:
+                // The test window for the background video (R4): lift it over the layers, or put it back behind them.
+                // A key no mapped remote sends (SkyworthRemote: 83/203/201 only), so nothing else claims it.
+                if (down && e.getRepeatCount() == 0 && video != null) toggleVideoWindow();
+                return true;
             case KeyEvent.KEYCODE_SETTINGS:
             case KeyEvent.KEYCODE_NOTIFICATION:
                 // The remote's Settings button opens TV Settings; ours stay on the gear on screen. TCL's and Hisense's
@@ -5479,7 +5518,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         float veilNow = tone(0.32f, 0.42f) * Ui.clamp(drawer.value);
         android.graphics.ColorFilter v = veil(veilNow, blend(0xFFFFFFFF, 0xFF000000, night));
         if (bgTo == null || (fading && bgFrom == null)) {
-            if (video != null && video.onScreen()) {
+            // In the test window (KEYCODE_TV) the video is above this layer, no longer behind it: the gradient comes
+            // back here, so the screen is not left black where the full-screen video used to be.
+            if (video != null && video.onScreen() && !videoWindow) {
                 // The video is behind this layer (HomeVideo): leave it showing, with only the drawer's veil over it
                 // (the same tint the filter below would have laid on the gradient).
                 fill.setShader(null);

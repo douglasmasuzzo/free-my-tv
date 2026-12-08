@@ -979,6 +979,18 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     }
 
     /**
+     * R6: the test window's flag from Settings.Global — absent/0 (the default) is off, nothing shows it in the UI,
+     * and a value that cannot be read counts as off: the normal home never lifts the window.
+     */
+    private int testWindowFlag() {
+        try {
+            return android.provider.Settings.Global.getInt(activity.getContentResolver(), TestFlags.WINDOW, 0);
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    /**
      * The test window for the background video (R4, KEYCODE_TV): over every layer at the top centre, so the loop and
      * the period's change stay visible while the rest of the home screen is tested; then back behind the layers, full
      * screen. Lifted with translationZ rather than moved in the child list: removing the TextureView would destroy its
@@ -3377,7 +3389,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             case KeyEvent.KEYCODE_TV:
                 // The test window for the background video (R4): lift it over the layers, or put it back behind them.
                 // A key no mapped remote sends (SkyworthRemote: 83/203/201 only), so nothing else claims it.
-                if (down && e.getRepeatCount() == 0 && video != null) toggleVideoWindow();
+                // R6: lifting it needs the test flag (Settings.Global, off by default, no UI); putting it back never
+                // does, so a window left open when the flag goes off still closes.
+                if (down && e.getRepeatCount() == 0 && video != null
+                        && TestFlags.mayToggle(videoWindow, testWindowFlag())) toggleVideoWindow();
                 return true;
             case KeyEvent.KEYCODE_SETTINGS:
             case KeyEvent.KEYCODE_NOTIFICATION:

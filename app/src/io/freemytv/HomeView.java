@@ -748,6 +748,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         startStatus();
         handler.postDelayed(tick, 15_000);
         playing.start();
+        moveBars();   // the screen is back with a strip already fitted: the icon starts moving again
         checkNotices();
         hiddenNow.retainAll(Prefs.watchHidden());   // Home Settings may have shown the hidden ones again
         if (!again) reload();
@@ -1117,7 +1118,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         border.setStrokeWidth(2 * k);
         rim.setStyle(Paint.Style.STROKE);
         rim.setStrokeWidth(2.5f * k);
-        onPlaying();   // the line fits the new size; a title that came before the first layout bounces and is said now
+        onPlaying();   // the line fits the new size; a title that came before the first layout starts its bars and is said now
     }
 
     // MARK: - Frames: 60 per second while something moves; nothing is redrawn when still
@@ -1891,24 +1892,24 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private String playingTab, playingClock;
     private float playingTabWidth, playingTabCap, playingClockCap, playingClockWidth;
     private final RectF barRect = new RectF();
-    // The bars bounce for a few seconds when the title changes, then stand still: bouncing all along redrew the top
-    // layer 10 times a second (~8% of a core on a Skyworth's Cortex-A55), the still screen nothing.
-    private static final long BAR_FRAME_MS = 100, BARS_BOUNCE_MS = 3000;
-    private long barsUntil;
+    // The bars move while the strip shows (R7): 10 frames a second redraw the top layer (~8% of a core on a
+    // Skyworth's Cortex-A55) — the price of the animated music icon, paid only while something is playing: with no
+    // strip (or the screen hidden) the loop ends on its own frame and nothing is redrawn.
+    private static final long BAR_FRAME_MS = 100;
     private String shownTitle;   // kept while the screen is hidden: showing it again with the same title is no change
     private final Runnable bars = new Runnable() {
         @Override public void run() {
-            if (!running || playingTab == null) return;
+            if (!running || playingTab == null) return;   // nothing playing, or the screen is gone: the loop ends here
             heroDirty = true;
             wake();
-            if (SystemClock.uptimeMillis() < barsUntil) handler.postDelayed(this, BAR_FRAME_MS);
+            handler.postDelayed(this, BAR_FRAME_MS);
         }
     };
 
-    private void bounceBars() {
+    /** Keep the music icon moving while the strip shows; without a strip there is nothing to animate. */
+    private void moveBars() {
         handler.removeCallbacks(bars);
         if (playingTab == null) return;
-        barsUntil = SystemClock.uptimeMillis() + BARS_BOUNCE_MS;
         handler.post(bars);
     }
 
@@ -1917,12 +1918,12 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         fitPlaying();
         heroDirty = true;
         wake();
-        // Only a new title bounces the bars and is said to TalkBack: not a subtitle some players rewrite every second (the
-        // time), and not the same title again when the screen shows.
+        moveBars();   // R7: the music icon keeps moving while the strip shows; nothing to animate once it's gone
+        // Only a new title is said to TalkBack: not a subtitle some players rewrite every second (the time), and not
+        // the same title again when the screen shows.
         String title = playing.title, now = playing.text;
         if (title != null && now != null && running && playingTab != null && !title.equals(shownTitle)) {
             shownTitle = title;
-            bounceBars();
             if (readerOn()) announceForAccessibility(Ui.trf("Now playing: {what}", "what", now.replace(" · ", ", ")));
         }
     }
@@ -1976,7 +1977,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             float cap = clock ? playingClockCap : playingTabCap, gap = cap * 0.6f;
             float base = clock ? L_QUOTES_BASE * k : (L_TABBAR_TOP + L_TABBAR_H / 2) * k + cap / 2;
             float x = clock ? MARGIN * k : right - playingTabWidth - gap - NowPlaying.barsWidth(cap);
-            NowPlaying.drawBars(c, x, base, cap, text, SystemClock.uptimeMillis() < barsUntil, barRect);
+            NowPlaying.drawBars(c, x, base, cap, text, true, barRect);   // moving: the strip is what shows now (R7)
             c.drawText(line, x + NowPlaying.barsWidth(cap) + gap, base, text);
             text.setColor(textColor);
             return;

@@ -63,6 +63,11 @@ public class SettingsActivity extends Activity {
         SleepTimer.check(this);
         view = new SettingsView(this);
         setContentView(view);
+        // R8: with the TV's original home screen in use (never switched, switched back, or given back by the
+        // watchdog), the settings open on the alternator: one OK asks for Free My TV, BACK goes to the list. Nothing
+        // is switched by opening it — the switch is the same request the choice screen has always made.
+        org.json.JSONObject mode = HomeMode.state(this);
+        if (!(HomeMode.FREE.equals(mode.optString("mode")) && !mode.optBoolean("homeReverted"))) view.openAlternator();
     }
 
     /**
@@ -322,8 +327,7 @@ public class SettingsActivity extends Activity {
                 case MAIN: {
                     if (row == 0) {
                         String busyText = busyText();
-                        String value = busy() ? (busyText.isEmpty() ? Ui.tr("Starting…") : busyText)
-                                : freeActive() ? "Free My TV" : Ui.tr("Original");
+                        String value = busy() ? (busyText.isEmpty() ? Ui.tr("Starting…") : busyText) : mainModeText();
                         return Ui.trf("Home Screen, {mode}", "mode", value);
                     }
                     String[] names = {Ui.tr("Screensaver, preview"), Ui.tr("Home Settings"),
@@ -496,6 +500,22 @@ public class SettingsActivity extends Activity {
             return HomeMode.FREE.equals(state.optString("mode")) && !state.optBoolean("homeReverted");
         }
 
+        /**
+         * R8: the Home Screen row's value — the mode in use, and in the original format the alternator's offer beside
+         * it: the row is the door to the choice screen, and the arrow says what a press there would switch to. The
+         * brand name is never translated; "Original" is.
+         */
+        private String mainModeText() {
+            return freeActive() ? "Free My TV" : Ui.tr("Original") + " → Free My TV";
+        }
+
+        /** R8: open the alternator (Free My TV or Original, with a check on the one in use). Nothing is switched here. */
+        void openAlternator() {
+            screen = HOME_CHOICE;
+            focus = freeActive() ? 1 : 0;
+            invalidate();
+        }
+
         /** Memory is measured two minutes after a switch: until then its cells say it's coming. */
         private boolean memorySoon() {
             return System.currentTimeMillis() - state.optLong("since") < 180_000;
@@ -584,7 +604,7 @@ public class SettingsActivity extends Activity {
         private void drawMain(Canvas c, float seconds) {
             boolean working = busy();
             String busyText = busyText();
-            String mode = freeActive() ? "Free My TV" : Ui.tr("Original");
+            String mode = mainModeText();   // in the original format: "Original → Free My TV", the alternator's offer
             String[] labels = {Ui.tr("Home Screen"), Ui.tr("Screensaver"),
                     Ui.tr("Home Settings"), Ui.tr("Shelf"), Ui.tr("Top Buttons"),
                     Ui.tr("Remote Buttons"), Ui.tr("Sleep Timer"), Ui.tr("TV Settings")};
@@ -2459,7 +2479,7 @@ public class SettingsActivity extends Activity {
             } else if (focus == 0) {
                 if (busy()) return;
                 screen = HOME_CHOICE;
-                focus = freeActive() ? 0 : 1;
+                focus = freeActive() ? 1 : 0;   // R8: land on the mode not in use — the one a press would switch to
             } else if (focus == 1) {
                 pause();
                 activity.showPreview();
